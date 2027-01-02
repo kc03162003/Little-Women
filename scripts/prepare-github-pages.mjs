@@ -18,15 +18,19 @@ for (const file of walk(root)) {
   const updated = original
     .replaceAll('"/_next/', `"${pagePrefix}_next/`)
     .replaceAll("'/_next/", `'${pagePrefix}_next/`)
+    .replaceAll('`/_next/', `\`${pagePrefix}_next/`)
     .replaceAll('url(/_next/', `url(${pagePrefix}_next/`)
     .replaceAll('"/assets/', `"${pagePrefix}assets/`)
     .replaceAll("'/assets/", `'${pagePrefix}assets/`)
+    .replaceAll('`/assets/', `\`${pagePrefix}assets/`)
     .replaceAll('url(/assets/', `url(${pagePrefix}assets/`)
     .replaceAll('"/sound/', `"${pagePrefix}sound/`)
     .replaceAll("'/sound/", `'${pagePrefix}sound/`)
+    .replaceAll('`/sound/', `\`${pagePrefix}sound/`)
     .replaceAll('url(/sound/', `url(${pagePrefix}sound/`)
     .replaceAll('"/favicon.svg', `"${pagePrefix}favicon.svg`)
-    .replaceAll("'/favicon.svg", `'${pagePrefix}favicon.svg`);
+    .replaceAll("'/favicon.svg", `'${pagePrefix}favicon.svg`)
+    .replaceAll('`/favicon.svg', `\`${pagePrefix}favicon.svg`);
   if (updated !== original) fs.writeFileSync(file, updated);
 }
 
