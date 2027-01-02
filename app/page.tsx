@@ -1,11 +1,21 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, Check, ChevronRight, ExternalLink, Home, LockKeyhole, Music, RotateCcw, Trophy, Volume2, VolumeX } from 'lucide-react';
-import { CITY_URL, COLLECTION_URL, buildFigure, buildSyncUrl, attachFigure, createOrReuseCompletion, resolveLaunch, type LaunchPayload, type SyncPayload } from '../lib/cityIntegration';
+import { ArrowLeft, Check, ChevronRight, ExternalLink, Home, LockKeyhole, Music, RotateCcw, Sparkles, Trophy, Volume2, VolumeX } from 'lucide-react';
+import { CITY_URL, COLLECTION_URL, buildFigure, buildSyncUrl, attachFigure, createOrReuseCompletion, resolveLaunch, type FigurePayload, type LaunchPayload, type SyncPayload } from '../lib/cityIntegration';
 
 type Screen = 'intro' | 'home' | 'map' | 'act' | 'lights' | 'result';
 type QA = { q: string; a: string[]; correct: number; why: string };
+type LocalGachaResult = {
+  playerKey: string;
+  figureId: string;
+  figureIndex: number;
+  duplicateCount: number;
+  drawnAt: string;
+  art: string;
+  payload: FigurePayload;
+};
+type LocalCollection = Record<string, { figure: FigurePayload; duplicateCount: number; art: string }>;
 const topics = ['背景', '問題', '解決', '情感', '結尾'];
 const actData = [
   { title: '寒冬裡的家庭背景', sub: '四姐妹一家與父親從軍未歸', image: '/assets/art/scene-01-background.png', clues: ['馬區夫人和四姐妹一起生活。', '父親因戰爭從軍，無法陪家人過耶誕節。', '家中生活不富裕，姐妹們帶著思念與等待。', '這些背景成為後面情節的起點。'], qa: { q: '父親從軍未歸，最可能讓一家人產生什麼感受？', a: ['思念與牽掛', '興奮地旅行', '完全不在意', '害怕收到禮物'], correct: 0, why: '父親不在家，家人因此在耶誕前夕帶著思念與等待。' } },
@@ -27,11 +37,11 @@ const lightData: QA[] = [
   { q: '下列哪個順序最符合故事發展？', a: ['抱怨→背景→信件→禮物', '背景→抱怨→轉念→驚喜與溫暖', '信件→戰爭→抱怨→離家', '禮物→背景→晚安曲→抱怨'], correct: 1, why: '五幕依序呈現背景、問題、轉念、行動與溫暖結尾。' },
 ];
 const figures = [
-  { id: 1, name: '梅格', role: '溫柔的大姊', personality: '體貼穩重', talent: '願意照顧家人' },
-  { id: 2, name: '喬', role: '勇敢的二姊', personality: '直率有想法', talent: '能換個角度思考' },
-  { id: 3, name: '貝絲', role: '安靜的三妹', personality: '溫柔善良', talent: '用音樂傳達感情' },
-  { id: 4, name: '艾美', role: '活潑的么妹', personality: '天真有創意', talent: '欣賞生活中的美' },
-  { id: 5, name: '馬區夫人', role: '四姐妹的母親', personality: '慈愛堅強', talent: '給家人安定支持' },
+  { id: 1, name: '梅格', role: '溫柔的大姊', personality: '體貼穩重', talent: '願意照顧家人', art: '/assets/art/gacha/gacha-meg-intro.png' },
+  { id: 2, name: '喬', role: '勇敢的二姊', personality: '直率有想法', talent: '能換個角度思考', art: '/assets/art/gacha/gacha-jo-intro.png' },
+  { id: 3, name: '貝絲', role: '安靜的三妹', personality: '溫柔善良', talent: '用音樂傳達感情', art: '/assets/art/gacha/gacha-beth-intro.png' },
+  { id: 4, name: '艾美', role: '活潑的么妹', personality: '天真有創意', talent: '欣賞生活中的美', art: '/assets/art/gacha/gacha-amy-intro.png' },
+  { id: 5, name: '馬區夫人', role: '四姐妹的母親', personality: '慈愛堅強', talent: '給家人安定支持', art: '/assets/art/gacha/gacha-marmae-intro.png' },
 ];
 const lightProps = [
   { src: '/assets/art/light-prop-stockings.png', alt: '手作耶誕襪', label: '手作耶誕襪' },
@@ -69,6 +79,9 @@ const musicTracks: Record<string, string> = {
   lights: '/sound/The_Year_s_Final_Light.mp3',
   result: '/sound/The_Hearth_Before_Morning.mp3',
 };
+const localPlayerKey = (launch: LaunchPayload | null, playerName: string) => launch?.playerId ? `city:${launch.playerId}` : `local:${playerName.trim().toLowerCase()}`;
+const localGachaKey = (playerKey: string, runId: string) => `little-women:gacha:v1:${encodeURIComponent(playerKey)}:${encodeURIComponent(runId)}`;
+const localCollectionKey = (playerKey: string) => `little-women:collection:v1:${encodeURIComponent(playerKey)}`;
 
 export default function Page() {
   const musicRef = useRef<HTMLAudioElement | null>(null);
@@ -91,6 +104,10 @@ export default function Page() {
   const [examDone, setExamDone] = useState(false);
   const [misses, setMisses] = useState(0);
   const [settlement, setSettlement] = useState<SyncPayload | null>(null);
+  const [gachaResult, setGachaResult] = useState<LocalGachaResult | null>(null);
+  const [gachaSpinning, setGachaSpinning] = useState(false);
+  const [localCollection, setLocalCollection] = useState<LocalCollection>({});
+  const [runId, setRunId] = useState('');
   const cityMode = !!launch;
   const completed = done.filter(Boolean).length;
   const current = actData[act];
@@ -127,6 +144,16 @@ export default function Page() {
     setHydrated(true);
   }, []);
   useEffect(() => {
+    if (!hydrated || typeof window === 'undefined' || !name.trim()) return;
+    const playerKey = localPlayerKey(launch, name);
+    try {
+      const savedCollection = JSON.parse(window.localStorage.getItem(localCollectionKey(playerKey)) || '{}') as LocalCollection;
+      setLocalCollection(savedCollection && typeof savedCollection === 'object' ? savedCollection : {});
+    } catch {
+      setLocalCollection({});
+    }
+  }, [hydrated, launch, name]);
+  useEffect(() => {
     const audio = musicRef.current;
     if (!audio || typeof window === 'undefined') return;
     const track = screen === 'act' ? musicTracks['act-' + act] : musicTracks[screen];
@@ -146,7 +173,7 @@ export default function Page() {
 
   const restart = () => {
     if (!window.confirm('確定要重新開始嗎？目前的本機遊戲進度會被清除。')) return;
-    window.localStorage.removeItem('little-women-name'); setName(''); setDone([false, false, false, false, false]); setExamDone(false); setLightsIndex(0); setLitStage(0); setLightsScore(0); setSettlement(null); setScreen('home');
+    window.localStorage.removeItem('little-women-name'); setName(''); setRunId(''); setGachaResult(null); setDone([false, false, false, false, false]); setExamDone(false); setLightsIndex(0); setLitStage(0); setLightsScore(0); setSettlement(null); setScreen('home');
   };
   const chooseAct = (index: number) => { if (index > 0 && !done[index - 1]) return; playSound('click'); setAct(index); setScreen('act'); };
   const answerAct = (value: string) => {
@@ -155,15 +182,50 @@ export default function Page() {
     if (ok) { playSound('correct'); setMessage({ good: true, text: currentQA.why }); window.setTimeout(() => { setDone(prev => prev.map((v, i) => i === act ? true : v)); setScreen('map'); }, 700); }
     else { playSound('wrong'); setMisses(v => v + 1); setMessage({ good: false, text: '請回到主圖中的課文證據，再選一次；答對後才能繼續。' }); }
   };
+  const spinGacha = () => {
+    if (screen !== 'result' || gachaResult || gachaSpinning || !name.trim() || !runId || typeof window === 'undefined') return;
+    const playerKey = localPlayerKey(launch, name);
+    const saved = window.localStorage.getItem(localGachaKey(playerKey, runId));
+    if (saved) {
+      try { setGachaResult(JSON.parse(saved) as LocalGachaResult); return; } catch { window.localStorage.removeItem(localGachaKey(playerKey, runId)); }
+    }
+    setGachaSpinning(true);
+    playSound('appear');
+    window.setTimeout(() => {
+      const figureIndex = Math.floor(Math.random() * figures.length);
+      const definition = figures[figureIndex];
+      const payload = buildFigure(definition);
+      const oldCollection = (() => {
+        try { return JSON.parse(window.localStorage.getItem(localCollectionKey(playerKey)) || '{}') as LocalCollection; } catch { return {}; }
+      })();
+      const duplicateCount = (oldCollection[payload.figureId]?.duplicateCount || 0) + 1;
+      const result: LocalGachaResult = { playerKey, figureId: payload.figureId, figureIndex, duplicateCount, drawnAt: new Date().toISOString(), art: definition.art, payload };
+      const nextCollection: LocalCollection = { ...oldCollection, [payload.figureId]: { figure: payload, duplicateCount, art: definition.art } };
+      window.localStorage.setItem(localGachaKey(playerKey, runId), JSON.stringify(result));
+      window.localStorage.setItem(localCollectionKey(playerKey), JSON.stringify(nextCollection));
+      setGachaResult(result);
+      setLocalCollection(nextCollection);
+      if (launch && settlement) setSettlement(attachFigure(window.sessionStorage, settlement, payload));
+      setGachaSpinning(false);
+      playSound('complete');
+    }, 1150);
+  };
   const finish = (score: number) => {
     playSound('complete');
     const finalScore = Math.min(100, completed * 14 + (examDone ? 20 : 0) + score * 3 + Math.max(0, 10 - misses * 2));
     if (launch) {
       const base = createOrReuseCompletion(window.sessionStorage, launch, finalScore);
-      const figure = buildFigure(figures[Math.min(figures.length - 1, Math.max(0, score - 1))]);
-      setSettlement(attachFigure(window.sessionStorage, base, figure));
+      setSettlement(base);
     }
     setScreen('result');
+  };
+  const startGame = () => {
+    if (!name.trim()) return;
+    if (!cityMode) window.localStorage.setItem('little-women-name', name.trim());
+    const nextRunId = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function' ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`;
+    setRunId(nextRunId);
+    setGachaResult(null);
+    setScreen('map');
   };
   const answerLight = (value: string) => {
     if (message) return;
@@ -174,11 +236,12 @@ export default function Page() {
     } else { playSound('wrong'); setMisses(v => v + 1); setMessage({ good: false, text: '再想想課文中的人物行動與情緒轉折，答對後才能點亮下一處。' }); }
   };
   const header = <header className="topbar"><button className="brand" onClick={() => setScreen('home')}><span className="brand-mark">❄</span><span><strong>小婦人的耶誕節・馬區家暖心屋</strong><small>康軒六年級｜閱讀理解與情感推論</small></span></button><div className="top-actions"><button className="icon-btn" onClick={toggleMusic}>{musicEnabled ? <Music size={16} /> : <VolumeX size={16} />}<span className="top-label">音樂</span></button><button className="icon-btn" onClick={() => setSound(!sound)}>{sound ? <Volume2 size={16} /> : <VolumeX size={16} />}<span className="top-label">音效</span></button><button className="ghost-btn" onClick={restart}><RotateCcw size={14} />重新開始</button></div></header>;
-  const home = <section className="home-screen home-layout"><div className="home-intro"><p className="eyebrow">六年級閱讀理解 × 情感與人物推論</p><h1>沒有昂貴禮物，<br /><em>也能擁有溫暖的耶誕節嗎？</em></h1><p className="hero-text">走進馬區家的耶誕前夕，陪伴四姐妹從失望與抱怨，逐步理解關懷、體諒與家人的愛。</p><div className="home-collection"><div><span>居民收藏館</span><strong>0/{figures.length}</strong></div><small>完成遊戲後，課文角色將同步到拾光學城收藏館</small></div><div className="city-actions"><a className="secondary-btn" href={CITY_URL} target="_blank" rel="noreferrer">回到拾光學城 <ExternalLink size={15} /></a><a className="secondary-btn" href={COLLECTION_URL} target="_blank" rel="noreferrer">公仔收藏館 <ExternalLink size={15} /></a></div><div className="home-stats">{[[5,'故事任務'],[20,'閱讀情報'],[5,'總考驗'],[10,'點燈挑戰']].map(([v,l]) => <div key={String(l)}><strong>{v}</strong><span>{l}</span></div>)}</div></div><div className="home-card"><div className="home-card-art"><img src="/assets/art/scene-lights-room.png" alt="馬區家的冬日客廳" /><div className="home-art-caption"><span>耶誕故事場景</span><strong>馬區家的冬日客廳</strong></div></div><div className="home-card-info"><div><span>家庭成員</span><strong>母親與四姐妹</strong></div><div><span>閱讀任務</span><strong>5 幕</strong></div><div><span>最終挑戰</span><strong>點亮 10 盞燈</strong></div></div><div className="player-panel"><label htmlFor="player">玩家姓名</label><input id="player" value={name} readOnly={cityMode} onChange={e => setName(e.target.value)} placeholder="請輸入姓名" /><p className="launch-status">{cityMode ? '拾光學城玩家：' + name : '單機模式：姓名與進度只會儲存在這台裝置。'}</p><button className="primary-btn full-btn" disabled={!name.trim()} onClick={() => { if (!cityMode) window.localStorage.setItem('little-women-name', name.trim()); setScreen('map'); }}>進入馬區家暖心屋 <ChevronRight /></button></div></div></section>;
-  const map = <section><div className="section-head"><div><p className="eyebrow">耶誕閱讀地圖</p><h2>馬區家的暖心屋</h2><p>五份禮物依序打開，完成背景、問題、解決、情感與結尾。</p></div><div className="progress-pill"><span>{completed}/5</span> 幕完成</div></div><div className="map-layout"><div className="mission-list">{actData.map((item, i) => <button className={'mission-card ' + (done[i] ? 'done' : '')} disabled={i > 0 && !done[i - 1]} onClick={() => chooseAct(i)} key={item.title}><span className={'mission-num ' + ['red','gold','orange','blue','red'][i]}>{done[i] ? <Check /> : i + 1}</span><span className={'mission-gift gift-' + i} /><span><b>第{i + 1}幕｜{item.title}</b><small>{done[i] ? '已完成，故事細節已解鎖' : i > 0 && !done[i - 1] ? '完成前一幕後解鎖' : item.sub}</small></span><ChevronRight /></button>)}<button className="final-unlock" disabled={completed < 5} onClick={() => { setLightsIndex(0); setLitStage(0); setLightsScore(0); setScreen('lights'); }}><Trophy /><span><b>總考驗</b><small>{completed < 5 ? '完成五幕後解鎖' : '開始點亮耶誕夜'}</small></span><ChevronRight /></button></div><div className="mind-card story-map-card"><div className="card-kicker">故事心智圖<span>{completed}/5</span></div><div className="story-map"><div className="mind-root story-center"><strong>小婦人的<br />耶誕節</strong><small>馬區家的故事</small></div>{actData.map((item, i) => <div className={'mind-node node-' + i + (done[i] ? ' open' : '')} key={item.title}><span className="mind-node-icon">{done[i] ? '✦' : <LockKeyhole size={16} />}</span><b>{topics[i]}</b><p>{done[i] ? item.sub : '完成這一幕後解鎖'}</p>{done[i] && <div className="mind-node-branches">{item.clues.map(c => <span key={c}>{c}</span>)}</div>}</div>)}</div></div></div></section>;
+  const home = <section className="home-screen home-layout"><div className="home-intro"><p className="eyebrow">六年級閱讀理解 × 情感與人物推論</p><h1>沒有昂貴禮物，<br /><em>也能擁有溫暖的耶誕節嗎？</em></h1><p className="hero-text">走進馬區家的耶誕前夕，陪伴四姐妹從失望與抱怨，逐步理解關懷、體諒與家人的愛。</p><div className="home-collection"><div><span>居民收藏館</span><strong>{Object.keys(localCollection).length}/{figures.length}</strong></div><small>完成遊戲後，課文角色將同步到拾光學城收藏館</small></div><div className="city-actions"><a className="secondary-btn" href={CITY_URL} target="_blank" rel="noreferrer">回到拾光學城 <ExternalLink size={15} /></a><a className="secondary-btn" href={COLLECTION_URL} target="_blank" rel="noreferrer">公仔收藏館 <ExternalLink size={15} /></a></div><div className="home-stats">{[[5,'故事任務'],[20,'閱讀情報'],[5,'總考驗'],[10,'點燈挑戰']].map(([v,l]) => <div key={String(l)}><strong>{v}</strong><span>{l}</span></div>)}</div></div><div className="home-card"><div className="home-card-art"><img src="/assets/art/scene-lights-room.png" alt="馬區家的冬日客廳" /><div className="home-art-caption"><span>耶誕故事場景</span><strong>馬區家的冬日客廳</strong></div></div><div className="home-card-info"><div><span>家庭成員</span><strong>母親與四姐妹</strong></div><div><span>閱讀任務</span><strong>5 幕</strong></div><div><span>最終挑戰</span><strong>點亮 10 盞燈</strong></div></div><div className="player-panel"><label htmlFor="player">玩家姓名</label><input id="player" value={name} readOnly={cityMode} onChange={e => setName(e.target.value)} placeholder="請輸入姓名" /><p className="launch-status">{cityMode ? '拾光學城玩家：' + name : '單機模式：姓名與進度只會儲存在這台裝置。'}</p><button className="primary-btn full-btn" disabled={!name.trim()} onClick={startGame}>進入馬區家暖心屋 <ChevronRight /></button></div></div></section>;
+  const map = <section><div className="section-head"><div><p className="eyebrow">耶誕閱讀地圖</p><h2>馬區家的暖心屋</h2><p>五份禮物依序打開，完成背景、問題、解決、情感與結尾。</p></div><div className="progress-pill"><span>{completed}/5</span> 幕完成</div></div><div className="map-layout"><div className="mission-list">{actData.map((item, i) => <button className={'mission-card ' + (done[i] ? 'done' : '')} disabled={i > 0 && !done[i - 1]} onClick={() => chooseAct(i)} key={item.title}><span className={'mission-num ' + ['red','gold','orange','blue','red'][i]}>{done[i] ? <Check /> : i + 1}</span><span className={'mission-gift gift-' + i} /><span><b>第{i + 1}幕｜{item.title}</b><small>{done[i] ? '已完成，故事細節已解鎖' : i > 0 && !done[i - 1] ? '完成前一幕後解鎖' : item.sub}</small></span><ChevronRight /></button>)}<button className="final-unlock" disabled={completed < 5} onClick={() => { setLightsIndex(0); setLitStage(0); setLightsScore(0); setScreen('lights'); }}><Trophy /><span><b>總考驗</b><small>{completed < 5 ? '完成五幕後解鎖' : '開始點亮耶誕夜'}</small></span><ChevronRight /></button></div><div className="mind-card story-map-card"><div className="card-kicker">故事心智圖<span>{completed}/5</span></div><div className="story-map"><svg className="mindmap-branches" viewBox="0 0 1000 800" preserveAspectRatio="none" aria-hidden="true"><path className={'mind-branch branch-0 ' + (done[0] ? 'open' : 'locked')} d="M570 300 C660 245 735 180 820 140" /><path className={'mind-branch branch-1 ' + (done[1] ? 'open' : 'locked')} d="M580 350 C690 350 765 335 850 330" /><path className={'mind-branch branch-2 ' + (done[2] ? 'open' : 'locked')} d="M500 405 C500 480 500 555 500 635" /><path className={'mind-branch branch-3 ' + (done[3] ? 'open' : 'locked')} d="M430 350 C330 350 260 350 180 350" /><path className={'mind-branch branch-4 ' + (done[4] ? 'open' : 'locked')} d="M430 300 C340 245 265 180 180 140" /></svg><div className="mind-root story-center"><strong>小婦人的<br />耶誕節</strong><small>馬區家的故事</small></div>{actData.map((item, i) => <div className={'mind-node node-' + i + (done[i] ? ' open' : '')} key={item.title}><span className="mind-node-icon">{done[i] ? '✦' : <LockKeyhole size={16} />}</span><b>{topics[i]}</b><p>{done[i] ? item.sub : '完成這一幕後解鎖'}</p>{done[i] && <div className="mind-node-branches">{item.clues.map(c => <span key={c}>{c}</span>)}</div>}</div>)}</div></div></div></section>;
   const actScreen = <section><button className="back-link" onClick={() => setScreen('map')}><ArrowLeft size={14} />返回閱讀地圖</button><div className="mission-hero"><div className="mission-copy"><p className="eyebrow">第 {act + 1} 幕閱讀任務</p><h2>{current.title}</h2><p>{current.sub}</p></div><div className="mission-art"><img src={current.image} alt={current.title} /><div className={'clue-hotspots act-hotspots-' + act}>{current.clues.map((c, i) => <div className={'clue-hotspot clue-hotspot-' + i} key={c}><button className="snowflake-btn" disabled={i !== clues} onClick={() => { if (i === clues) { playSound('clue'); setClues(v => v + 1); } }} aria-label={'第' + (i + 1) + '個關鍵情報'}>{i < clues ? '✦' : i === clues ? '❄' : '·'}</button>{i < clues && <div className="clue-popover"><b>關鍵情報 {i + 1}</b><p>{c}</p></div>}</div>)}</div></div></div>{clues < 4 ? <div className="clue-note"><b>依序點開主圖中的雪花</b><p>還有 {4 - clues} 個關鍵情報等待發現。</p></div> : <div className="question-card"><div className="question-meta"><span>閱讀推理題</span><span>答對後完成本幕</span></div><h3>{currentQA.q}</h3><div className="options">{choiceOrder.map((value, i) => <button className="option" disabled={!!message} onClick={() => answerAct(value)} key={value}><span>{String.fromCharCode(65 + i)}</span>{value}</button>)}</div>{message && <div className={'feedback ' + (message.good ? 'good' : 'bad')}><p>{message.text}</p></div>}{message && !message.good && <button className="retry-btn" onClick={() => setMessage(null)}>重新作答</button>}</div>}</section>;
   const lightsScreen = <section><button className="back-link" onClick={() => setScreen('map')}><ArrowLeft size={14} />返回閱讀地圖</button><div className="section-head"><div><p className="eyebrow">課文複習小遊戲</p><h2>點亮耶誕夜</h2><p>答對十題，讓馬區家的客廳逐步恢復溫暖氣氛。</p></div><div className="light-score"><span>{lightsScore}/10</span> 盞燈</div></div><div className="lights-layout"><div className={'warm-room stage-' + litStage}><img className="room-art" src="/assets/art/scene-lights-room.png" alt="馬區家的耶誕客廳" /><div className="room-snow lit">❄　✦　❄</div><div className="room-props">{lightProps.map((prop, i) => <div className={'room-prop prop-' + i + (litStage > i ? ' visible' : '')} key={prop.src}><img src={prop.src} alt={prop.alt} /><span>{prop.label}</span></div>)}</div><div className="room-characters">{lightCharacters.map((character, i) => <div className={'room-character character-' + i + (litStage > i + 4 ? ' visible' : '')} key={character.src}><img src={character.src} alt={character.alt} /><span>{character.label}</span></div>)}</div><div className="room-family">答對問題，讓家裡重新亮起來</div></div><div className="question-card"><div className="question-meta"><span>第 {lightsIndex + 1} 題</span><span>點燈挑戰</span></div><h3>{currentLight.q}</h3><div className="options">{lightOrder.map((v, i) => <button className="option" disabled={!!message} onClick={() => answerLight(v)} key={v}><span>{String.fromCharCode(65 + i)}</span>{v}</button>)}</div>{message && <div className={'feedback ' + (message.good ? 'good' : 'bad')}><p>{message.text}</p></div>}{message && !message.good && <button className="retry-btn" onClick={() => setMessage(null)}>重新作答</button>}</div></div></section>;
-  const result = <section className="result-screen"><div className="certificate-wrap"><div className="certificate"><img className="certificate-emblem" src="/assets/art/certificate-emblem.png" alt="耶誕閱讀徽章" /><div className="cert-top">馬區家暖心屋・完成證書</div><h2>小婦人的耶誕節</h2><h3>{name}</h3><p>你讀懂了沒有昂貴禮物，卻充滿關懷的耶誕故事。</p><div className="cert-score">完成分數 {Math.min(100, completed * 14 + (examDone ? 20 : 0) + lightsScore * 3 + Math.max(0, 10 - misses * 2))}</div><div className="cert-rank">暖心閱讀理解家</div><div className="badges"><span>情節整理</span><span>人物推論</span><span>情感理解</span><span>結構摘要</span></div><footer>家人的愛就是最溫暖的耶誕禮物。</footer></div><div className="result-actions"><a className="primary-btn" href={settlement && launch ? buildSyncUrl(launch.cityReturnUrl, settlement) : CITY_URL}>帶著學習紀錄回到拾光學城 <ExternalLink size={15} /></a><button className="secondary-btn" onClick={() => setScreen('home')}><Home size={15} />回到首頁</button></div></div></section>;
+  const gachaPanel = <div className="gacha-panel"><div className="gacha-panel-head"><div><p className="eyebrow">完成獎勵</p><h3>驚喜扭蛋</h3><p>恭喜完成全部閱讀任務！每位玩家在本次過關後只能扭一次。</p></div></div>{!gachaResult ? <div className="gacha-machine-wrap"><div className={'gacha-machine ' + (gachaSpinning ? 'spinning' : '')}><img className="gacha-machine-art" src="/assets/art/gacha/surprise-gacha-machine.png" alt="耶誕驚喜扭蛋機" /></div><button className="primary-btn gacha-spin-btn" disabled={gachaSpinning} onClick={spinGacha}><Sparkles size={16} />{gachaSpinning ? '扭蛋轉動中…' : '扭出本次耶誕公仔'}</button><small className="gacha-once-note">扭蛋結果會保存在這台裝置，不能重新抽取。</small></div> : <div className="gacha-reveal"><div className="gacha-figure-stage"><div className="gacha-burst">✦　❄　✦</div><img src={gachaResult.art} alt={gachaResult.payload.name + '公仔介紹圖'} /></div><div className="gacha-intro"><span className="gacha-reveal-label">本次扭出</span><h4>{gachaResult.payload.name}</h4><strong>{figures[gachaResult.figureIndex].role}</strong><p>{gachaResult.payload.description}</p><div className="gacha-duplicate">已加入本機角色收藏{gachaResult.duplicateCount > 1 ? '（重複公仔）' : ''}</div><small>已完成一次扭蛋，本次過關不再重抽。</small></div></div>}</div>;
+  const result = <section className="result-screen"><div className="certificate-wrap"><div className="certificate"><img className="certificate-emblem" src="/assets/art/certificate-emblem.png" alt="耶誕閱讀徽章" /><div className="cert-top">馬區家暖心屋・完成證書</div><h2>小婦人的耶誕節</h2><h3>{name}</h3><p>你讀懂了沒有昂貴禮物，卻充滿關懷的耶誕故事。</p><div className="cert-score">完成分數 {Math.min(100, completed * 14 + (examDone ? 20 : 0) + lightsScore * 3 + Math.max(0, 10 - misses * 2))}</div><div className="cert-rank">暖心閱讀理解家</div><div className="badges"><span>情節整理</span><span>人物推論</span><span>情感理解</span><span>結構摘要</span></div><footer>家人的愛就是最溫暖的耶誕禮物。</footer></div>{gachaPanel}<div className="result-actions"><a className="primary-btn" href={settlement && launch ? buildSyncUrl(launch.cityReturnUrl, settlement) : CITY_URL}>帶著學習紀錄回到拾光學城 <ExternalLink size={15} /></a><button className="secondary-btn" onClick={() => setScreen('home')}><Home size={15} />回到首頁</button></div></div></section>;
   if (!hydrated) return <main className="site-shell intro-mode"><div className="content" /></main>;
   return <main className={'site-shell ' + (screen === 'intro' ? 'intro-mode' : '')}><audio ref={musicRef} preload="auto" aria-hidden="true" />{screen !== 'intro' && header}<div className="content">{screen === 'intro' && <section className="intro-video-screen"><div className="intro-video-frame"><video ref={introVideoRef} className="intro-video" autoPlay muted playsInline preload="auto" poster="/assets/video/intro-01-snowy-march-house.png" onEnded={() => setScreen('home')}><source src="/assets/video/intro-little-women-caption-up10.webm" type="video/webm" /></video><button className="intro-audio-btn" onClick={enableIntroAudio} aria-label="開啟片頭聲音">{musicEnabled ? '♫ 片頭聲音播放中' : '♫ 開啟片頭聲音'}</button></div></section>}{screen === 'home' && home}{screen === 'map' && map}{screen === 'act' && actScreen}{screen === 'lights' && lightsScreen}{screen === 'result' && result}</div></main>;
 }
